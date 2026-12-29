@@ -1,0 +1,28 @@
+/* Obsidian Daily Media Styles */
+
+.odm-settings .odm-test-result {
+  margin-top: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: var(--font-ui-small);
+  white-space: pre-line;
+  line-height: 1.5;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.odm-settings .odm-test-result.odm-test-ok {
+  border-color: var(--color-green);
+  color: var(--text-normal);
+}
+
+.odm-settings .odm-test-result.odm-test-error {
+  border-color: var(--color-red);
+  color: var(--text-error);
+}
+
+.odm-status-bar {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}

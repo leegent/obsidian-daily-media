@@ -1,0 +1,30 @@
+{
+  "name": "obsidian-daily-media",
+  "version": "1.0.0",
+  "description": "Obsidian plugin for compressing and syncing daily media (images, videos, audio) to Tencent Cloud COS & CI",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "typecheck": "tsc -noEmit -skipLibCheck",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "tencent-cos",
+    "media",
+    "webp",
+    "video-transcoding"
+  ],
+  "author": "Leegent",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.24.2",
+    "obsidian": "^1.7.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
