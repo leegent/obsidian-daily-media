@@ -63,7 +63,7 @@ function escapeHtmlAttr(value: string): string {
 }
 
 function escapeMarkdownAlt(value: string): string {
-  return value.replace(/[\[\]\r\n]/g, " ").trim();
+  return value.replace(/[[\]\r\n]/g, " ").trim();
 }
 
 /**
@@ -161,7 +161,7 @@ export class NoteUpdater {
       () => undefined
     );
     this.noteLocks.set(notePath, tail);
-    tail.finally(() => {
+    void tail.finally(() => {
       if (this.noteLocks.get(notePath) === tail) {
         this.noteLocks.delete(notePath);
       }

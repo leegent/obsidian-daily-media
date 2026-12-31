@@ -27,8 +27,10 @@ interface ObsidianLocalStorageAppLike {
   };
 }
 
-const SECRET_ID_KEY = "obsidian-daily-media-cos-secret-id";
-const SECRET_KEY_KEY = "obsidian-daily-media-cos-secret-key";
+const SECRET_ID_KEY = "daily-media-cos-secret-id";
+const SECRET_KEY_KEY = "daily-media-cos-secret-key";
+const LEGACY_SECRET_ID_KEY = "obsidian-daily-media-cos-secret-id";
+const LEGACY_SECRET_KEY_KEY = "obsidian-daily-media-cos-secret-key";
 
 export interface CredentialStorageBackend {
   get(key: string): string | null;
@@ -92,7 +94,7 @@ export function createObsidianCredentialBackend(app: App): CredentialStorageBack
 
   // 3. Fallback: standard browser/WebView localStorage scoped by vault identifier
   const scope = appExt.appId || appExt.vault?.getName?.() || "default";
-  const prefix = `obsidian-daily-media:${scope}:`;
+  const prefix = `daily-media:${scope}:`;
   return {
     get(key: string): string | null {
       try {
@@ -128,10 +130,17 @@ export class CredentialStore {
   }
 
   getCredentials(): CosCredentials {
-    return {
-      secretId: (this.backend.get(SECRET_ID_KEY) ?? "").trim(),
-      secretKey: (this.backend.get(SECRET_KEY_KEY) ?? "").trim(),
-    };
+    const secretId = (
+      this.backend.get(SECRET_ID_KEY) ??
+      this.backend.get(LEGACY_SECRET_ID_KEY) ??
+      ""
+    ).trim();
+    const secretKey = (
+      this.backend.get(SECRET_KEY_KEY) ??
+      this.backend.get(LEGACY_SECRET_KEY_KEY) ??
+      ""
+    ).trim();
+    return { secretId, secretKey };
   }
 
   setSecretId(secretId: string): void {

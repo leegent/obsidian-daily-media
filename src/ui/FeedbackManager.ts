@@ -179,6 +179,6 @@ export class FeedbackManager {
   private updateStatusBar(text: string): void {
     if (!this.statusBarEl) return;
     this.statusBarEl.setText(text);
-    this.statusBarEl.style.display = text ? "" : "none";
+    this.statusBarEl.toggleClass("odm-hidden", !text);
   }
 }

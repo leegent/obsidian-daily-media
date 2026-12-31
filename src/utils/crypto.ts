@@ -186,9 +186,9 @@ export class Sha256Hasher {
  */
 export async function sha256Hex(data: Uint8Array | ArrayBuffer): Promise<string> {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-  if (typeof globalThis.crypto !== "undefined" && globalThis.crypto.subtle) {
+  if (typeof crypto !== "undefined" && crypto.subtle) {
     try {
-      const digest = await globalThis.crypto.subtle.digest(
+      const digest = await crypto.subtle.digest(
         "SHA-256",
         bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
       );

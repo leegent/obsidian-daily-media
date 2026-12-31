@@ -27,9 +27,8 @@ export class DailyMediaSettingTab extends PluginSettingTab {
     const creds = this.plugin.credentials.getCredentials();
 
     // =========================================================================
-    // 1. 腾讯云 COS 配置 (PRD 13.1)
+    // 1. 腾讯云 COS (General settings at top without top-level heading per Obsidian guidelines)
     // =========================================================================
-    containerEl.createEl("h2", { text: "腾讯云 COS 配置" });
 
     new Setting(containerEl)
       .setName("SecretId")
@@ -113,8 +112,7 @@ export class DailyMediaSettingTab extends PluginSettingTab {
           })
       );
 
-    const testResultEl = containerEl.createDiv({ cls: "odm-test-result" });
-    testResultEl.style.display = "none";
+    const testResultEl = containerEl.createDiv({ cls: ["odm-test-result", "odm-hidden"] });
 
     new Setting(containerEl)
       .setName("测试连接")
@@ -126,8 +124,7 @@ export class DailyMediaSettingTab extends PluginSettingTab {
           .onClick(async () => {
             btn.setDisabled(true);
             btn.setButtonText("正在测试...");
-            testResultEl.style.display = "block";
-            testResultEl.removeClass("odm-test-ok", "odm-test-error");
+            testResultEl.removeClass("odm-hidden", "odm-test-ok", "odm-test-error");
             testResultEl.setText("正在验证腾讯云 COS 配置...");
 
             try {
@@ -159,7 +156,7 @@ export class DailyMediaSettingTab extends PluginSettingTab {
     // =========================================================================
     // 2. 图片处理 (PRD 13.2)
     // =========================================================================
-    containerEl.createEl("h2", { text: "图片处理" });
+    new Setting(containerEl).setName("图片处理").setHeading();
 
     new Setting(containerEl)
       .setName("启用图片压缩")
@@ -196,7 +193,6 @@ export class DailyMediaSettingTab extends PluginSettingTab {
       slider
         .setLimits(10, 100, 1)
         .setValue(settings.imageQuality)
-        .setDynamicTooltip()
         .onChange(async (value) => {
           qualitySetting.setName(`WebP 压缩质量（${value}%）`);
           await this.plugin.store.updateSettings({ imageQuality: value });
@@ -224,7 +220,7 @@ export class DailyMediaSettingTab extends PluginSettingTab {
     // =========================================================================
     // 3. 视频处理 (PRD 13.3)
     // =========================================================================
-    containerEl.createEl("h2", { text: "视频处理" });
+    new Setting(containerEl).setName("视频处理").setHeading();
 
     new Setting(containerEl)
       .setName("启用云端转码")
@@ -247,7 +243,7 @@ export class DailyMediaSettingTab extends PluginSettingTab {
     // =========================================================================
     // 4. 上传行为 (PRD 13.4)
     // =========================================================================
-    containerEl.createEl("h2", { text: "上传行为" });
+    new Setting(containerEl).setName("上传行为").setHeading();
 
     new Setting(containerEl)
       .setName("桌面端粘贴、拖拽自动上传")

@@ -5,3 +5,7 @@ npm-debug.log*
 coverage/
 .obsidian/
 data.json
+main.js
+dist/
+.env
+.env.*

@@ -1,4 +1,8 @@
-/* Obsidian Daily Media Styles */
+/* Daily Media Styles */
+
+.odm-hidden {
+  display: none;
+}
 
 .odm-settings .odm-test-result {
   margin-top: 8px;

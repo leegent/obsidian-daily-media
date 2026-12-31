@@ -44,8 +44,7 @@ export default class DailyMediaPlugin extends Plugin {
     // 2. Initialize UI feedback (Desktop status bar + cross-platform non-blocking Notice)
     const statusBarEl = Platform.isDesktop ? this.addStatusBarItem() : null;
     if (statusBarEl) {
-      statusBarEl.addClass("odm-status-bar");
-      statusBarEl.style.display = "none";
+      statusBarEl.addClass("odm-status-bar", "odm-hidden");
     }
     this.feedback = new FeedbackManager(statusBarEl);
 
@@ -76,15 +75,22 @@ export default class DailyMediaPlugin extends Plugin {
     // 5. Register Command Palette commands
     this.addCommand({
       id: "sync-current-note-media",
-      name: "同步当前笔记媒体 (Sync media in current note)",
-      callback: () => {
-        void this.syncActiveNote();
+      name: "Sync media in current note (同步当前笔记媒体)",
+      checkCallback: (checking: boolean) => {
+        const activeFile = this.app.workspace.getActiveFile();
+        if (!activeFile || activeFile.extension.toLowerCase() !== "md") {
+          return false;
+        }
+        if (!checking) {
+          void this.syncEngine.syncNote(activeFile);
+        }
+        return true;
       },
     });
 
     this.addCommand({
       id: "retry-failed-video-transcodes",
-      name: "重试失败的视频转码任务 (Retry failed video transcodes)",
+      name: "Retry failed video transcodes (重试失败的视频转码任务)",
       callback: () => {
         void this.syncEngine.retryFailedTranscodeTasks();
       },

@@ -12,7 +12,7 @@
 
 import { App, Editor, Platform, TFile } from "obsidian";
 import { AttachmentCleaner } from "../cleanup/AttachmentCleaner";
-import { blobDataSource, CosClient, CosError, DataSource, uint8ArrayDataSource } from "../cos/CosClient";
+import { CosClient, CosError, DataSource, uint8ArrayDataSource } from "../cos/CosClient";
 import { MediaIndex } from "../dedup/MediaIndex";
 import { ImageProcessor } from "../image/ImageProcessor";
 import { NoteUpdater, readLiveNoteContent } from "../note/NoteUpdater";
@@ -25,7 +25,7 @@ import {
   SyncProgressState,
   SyncSummary,
 } from "../types";
-import { sha256BlobHex, sha256Hex } from "../utils/crypto";
+import { sha256Hex } from "../utils/crypto";
 import { buildMediaObjectKey, getBasename, getExtension } from "../utils/format";
 import { classifyMediaType, getExtensionForMimeType, getMimeTypeForExtension } from "../utils/mediaTypes";
 import { FeedbackManager } from "../ui/FeedbackManager";
@@ -72,7 +72,7 @@ async function withRetry<T>(
         throw err;
       }
       const delay = baseDelayMs * Math.pow(2, attempt - 1);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise((resolve) => window.setTimeout(resolve, delay));
     }
   }
   throw lastError;
@@ -162,30 +162,9 @@ export class SyncEngine {
   }
 
   /**
-   * Read a vault file as a memory-friendly DataSource + compute SHA-256 hash.
-   * For large files (> 4MB), attempts `fetch(vault.adapter.getResourcePath(path)).blob()`
-   * to obtain a disk-backed Blob for incremental hashing & multipart slicing without loading
-   * the entire video into RAM on Mobile; falls back seamlessly to `vault.readBinary()`.
+   * Read a vault file using Obsidian's Vault API and compute its original SHA-256 hash.
    */
   private async openFileForUpload(file: TFile): Promise<{ source: DataSource; hash: string }> {
-    const fileSize = file.stat?.size ?? 0;
-
-    if (fileSize > 4 * 1024 * 1024 && typeof fetch === "function") {
-      try {
-        const resourcePath = this.app.vault.adapter.getResourcePath(file.path);
-        const res = await fetch(resourcePath);
-        if (res.ok) {
-          const blob = await res.blob();
-          if (blob.size > 0) {
-            const hash = await sha256BlobHex(blob);
-            return { source: blobDataSource(blob), hash };
-          }
-        }
-      } catch {
-        // Fallback to standard vault.readBinary
-      }
-    }
-
     const buf = await this.app.vault.readBinary(file);
     const bytes = new Uint8Array(buf);
     const hash = await sha256Hex(bytes);

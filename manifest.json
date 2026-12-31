@@ -1,10 +1,10 @@
 {
-  "id": "obsidian-daily-media",
-  "name": "Obsidian Daily Media",
+  "id": "daily-media",
+  "name": "Daily Media",
   "version": "1.0.0",
-  "minAppVersion": "1.4.0",
-  "description": "压缩并上传笔记中的图片、视频、音频至腾讯云 COS（支持数据万象云端视频转码与截帧），自动替换为远程媒体链接并清理本地附件。",
+  "minAppVersion": "1.6.0",
+  "description": "Compress and upload note images, videos, and audio to Tencent Cloud COS with cloud transcoding, link replacement, and local cleanup.",
   "author": "Leegent",
-  "authorUrl": "https://github.com/leegent/obsidian-daily-media",
+  "authorUrl": "https://github.com/leegent",
   "isDesktopOnly": false
 }
