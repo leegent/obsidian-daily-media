@@ -14,7 +14,9 @@
 import { CosClient } from "../cos/CosClient";
 import { TaskStore } from "../tasks/TaskStore";
 import { MediaIndexEntry } from "../types";
-import { buildCloudIndexKey } from "../utils/format";
+import { buildCloudIndexKey, normalizePathPrefix } from "../utils/format";
+
+const STALE_TRANSCODE_RETRIGGER_MS = 2 * 60 * 1000; // Re-trigger if temp video has no output after 2 min
 
 export class MediaIndex {
   private readonly store: TaskStore;
@@ -36,18 +38,18 @@ export class MediaIndex {
     // 1. Check local index first
     const localEntry = this.store.getIndexEntry(hash);
     if (localEntry) {
-      const verified = await this.verifyEntryReusable(localEntry, cosClient);
+      const verified = await this.verifyEntryReusable(localEntry, cosClient, pathPrefix);
       if (verified) {
         return verified;
       }
-      // Stale local entry (object manually removed on COS)
+      // Stale or legacy local entry
       await this.store.removeIndexEntry(hash);
     }
 
     // 2. Cross-device O(1) cloud index query (no bucket listing)
     const cloudEntry = await this.fetchCloudIndexEntry(hash, cosClient, pathPrefix);
     if (cloudEntry) {
-      const verified = await this.verifyEntryReusable(cloudEntry, cosClient);
+      const verified = await this.verifyEntryReusable(cloudEntry, cosClient, pathPrefix);
       if (verified) {
         // Cache locally for instant future lookups
         await this.store.setIndexEntry(verified);
@@ -63,31 +65,54 @@ export class MediaIndex {
    */
   private async verifyEntryReusable(
     entry: MediaIndexEntry,
-    cosClient: CosClient
+    cosClient: CosClient,
+    pathPrefix: string
   ): Promise<MediaIndexEntry | null> {
-    // For videos still transcoding: check if final video is ready OR temp video still exists
+    // For videos still transcoding: verify canonical CI output first, then temp freshness
     if (entry.status === "transcoding") {
+      const cleanPrefix = normalizePathPrefix(pathPrefix);
+      const canonicalVideoKey = `${cleanPrefix}/videos/${entry.hash}.mp4`;
+      const canonicalPosterKey = entry.posterKey
+        ? `${cleanPrefix}/posters/${entry.hash}_0.jpg`
+        : undefined;
+
       try {
-        const videoHead = await cosClient.headObject(entry.objectKey);
-        if (videoHead.exists && videoHead.contentLength > 0) {
+        // 1. Check canonical CI output first (also auto-migrates legacy videos/YYYY/MM entries)
+        const canonicalHead = await cosClient.headObject(canonicalVideoKey);
+        if (canonicalHead.exists && canonicalHead.contentLength > 0) {
           const upgraded: MediaIndexEntry = {
             ...entry,
+            objectKey: canonicalVideoKey,
+            posterKey: canonicalPosterKey,
             status: "transcoded",
-            finalSize: videoHead.contentLength,
+            finalSize: canonicalHead.contentLength,
           };
-          await this.store.setIndexEntry(upgraded);
+          await this.recordEntry(upgraded, cosClient, pathPrefix);
           return upgraded;
         }
+
+        // 2. Legacy entry whose objectKey does not match current CI output path -> re-process
+        if (entry.objectKey !== canonicalVideoKey) {
+          return null;
+        }
+
+        // 3. Check if temp source still exists and was recently submitted
         if (entry.tempKey) {
           const tempHead = await cosClient.headObject(entry.tempKey);
           if (tempHead.exists) {
-            return entry;
+            const uploadedMs = Date.parse(entry.uploadedAt || "");
+            const ageMs = Number.isFinite(uploadedMs) ? Date.now() - uploadedMs : Infinity;
+            if (ageMs < STALE_TRANSCODE_RETRIGGER_MS) {
+              return entry;
+            }
+            // Stuck > 2 min without output -> return null so VideoProcessor re-triggers CI
+            return null;
           }
         }
         return null;
       } catch {
-        // On transient network error, trust existing transcoding state rather than duplicating work
-        return entry;
+        // On transient network error, trust existing canonical transcoding state
+        return entry.objectKey === canonicalVideoKey ? entry : null;
       }
     }
 

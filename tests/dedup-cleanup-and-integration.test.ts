@@ -432,6 +432,166 @@ describe("Cross-device deduplication, credential isolation & safe attachment cle
     expect(trashed).toContain("attachments/p1.jpg");
   });
 
+  it("replaces pasted media immediately in live open editor (before disk auto-save) and auto-migrates or re-triggers legacy video index entries", async () => {
+    const cosObjects = new Map<string, Uint8Array>();
+    const copyCalls: Array<{ source: string; dest: string }> = [];
+    const transport: HttpTransport = async (req: HttpRequest): Promise<HttpResponse> => {
+      if (req.method === "PUT" && req.headers?.["x-cos-copy-source"]) {
+        const url = new URL(req.url);
+        const dest = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+        copyCalls.push({ source: req.headers["x-cos-copy-source"], dest });
+        return { status: 200, headers: {}, text: "<CopyObjectResult/>", arrayBuffer: new ArrayBuffer(0) };
+      }
+      return createInMemoryCos(cosObjects)(req);
+    };
+
+    const videoBytes = new Uint8Array(10_000).fill(0x55);
+    const hv = await sha256Hex(videoBytes);
+
+    // Pre-seed COS with an old temp video + legacy index pointing to videos/2026/12/
+    cosObjects.set(`obsidian/temp/2026/12/${hv}.mp4`, videoBytes);
+    const legacyEntry = {
+      hash: hv,
+      originalType: "video/mp4",
+      originalExt: "mp4",
+      originalSize: videoBytes.byteLength,
+      finalSize: 0,
+      category: "video" as const,
+      objectKey: `obsidian/videos/2026/12/${hv}.mp4`,
+      posterKey: `obsidian/posters/2026/12/${hv}.webp`,
+      tempKey: `obsidian/temp/2026/12/${hv}.mp4`,
+      uploadedAt: "2026-12-31T01:00:00.000Z",
+      status: "transcoding" as const,
+      finalMimeType: "video/mp4",
+    };
+    cosObjects.set(
+      `obsidian/.index/${hv}.json`,
+      new TextEncoder().encode(JSON.stringify(legacyEntry))
+    );
+
+    // Simulate Obsidian Desktop: on-disk note does NOT have the pasted embed yet,
+    // ONLY the open MarkdownView's in-memory editor has it!
+    const { app, notes, trashed, files } = createFakeVaultApp(
+      { "Daily/live.md": "# Live Note\n" }, // On disk: no video yet!
+      { "attachments/pasted.mp4": videoBytes }
+    );
+
+    let editorBuffer = "# Live Note\n![[attachments/pasted.mp4]]\n";
+    const posToOffset = (buf: string, pos: { line: number; ch: number }) => {
+      const lines = buf.split("\n");
+      let off = 0;
+      for (let i = 0; i < pos.line; i++) off += lines[i].length + 1;
+      return off + pos.ch;
+    };
+    const offsetToPos = (buf: string, offset: number) => {
+      const before = buf.slice(0, offset);
+      const lines = before.split("\n");
+      return { line: lines.length - 1, ch: lines[lines.length - 1].length };
+    };
+    const mockEditor = {
+      getValue: () => editorBuffer,
+      offsetToPos: (off: number) => offsetToPos(editorBuffer, off),
+      replaceRange: (
+        text: string,
+        from: { line: number; ch: number },
+        to: { line: number; ch: number }
+      ) => {
+        const start = posToOffset(editorBuffer, from);
+        const end = posToOffset(editorBuffer, to);
+        editorBuffer = editorBuffer.slice(0, start) + text + editorBuffer.slice(end);
+      },
+    };
+
+    const liveNoteFile = files.get("Daily/live.md")!;
+    (app as unknown as { workspace: unknown }).workspace = {
+      getLeavesOfType: (type: string) =>
+        type === "markdown"
+          ? [
+              {
+                view: {
+                  file: liveNoteFile,
+                  editor: mockEditor,
+                  save: async () => {
+                    notes.set(liveNoteFile.path, editorBuffer);
+                  },
+                },
+              },
+            ]
+          : [],
+    };
+
+    const store = new TaskStore({ load: async () => null, save: async () => {} });
+    await store.load();
+    await store.updateSettings({ ...DEFAULT_SETTINGS, bucket: "b-125", region: "ap-shanghai" });
+    await store.setIndexEntry(legacyEntry);
+    await store.upsertTranscodeTask({
+      hash: hv,
+      tempKey: `obsidian/temp/2026/12/${hv}.mp4`,
+      videoKey: `obsidian/videos/2026/12/${hv}.mp4`,
+      posterKey: `obsidian/posters/2026/12/${hv}.webp`,
+      status: "transcoding",
+      notePath: "Daily/old.md",
+      originalName: "pasted.mp4",
+      originalSize: videoBytes.byteLength,
+      submittedAt: "2026-12-31T01:00:00.000Z",
+      tempCleaned: false,
+      retryCount: 0,
+    });
+
+    const creds = new CredentialStore({
+      get: (k) => (k.includes("id") ? "id" : "key"),
+      set: () => {},
+    });
+    const mediaIndex = new MediaIndex(store);
+    const videoProcessor = new VideoProcessor(store, mediaIndex);
+    const engine = new SyncEngine({
+      app,
+      store,
+      credentials: creds,
+      imageProcessor: new ImageProcessor(),
+      mediaIndex,
+      videoProcessor,
+      noteUpdater: new NoteUpdater(app),
+      cleaner: new AttachmentCleaner(app),
+      feedback: new FeedbackManager(null),
+    });
+
+    const mockClient = new CosClient(
+      { secretId: "id", secretKey: "key", bucket: "b-125", region: "ap-shanghai", pathPrefix: "obsidian" },
+      transport
+    );
+    engine.createCosClient = () => ({ client: mockClient });
+
+    const pastedFile = files.get("attachments/pasted.mp4")!;
+    await engine.syncNote(liveNoteFile, {
+      explicitJobs: [
+        {
+          file: pastedFile,
+          category: "video",
+          rawTargets: ["attachments/pasted.mp4", "pasted.mp4"],
+          size: videoBytes.byteLength,
+        },
+      ],
+    });
+
+    // 1. Re-triggered CI via CopyObject on existing temp file (no full re-upload needed!)
+    expect(copyCalls).toHaveLength(1);
+    expect(copyCalls[0].dest).toBe(`obsidian/temp/2026/12/${hv}.mp4`);
+
+    // 2. Replaced immediately inside the live open editor with canonical video & _0.jpg poster URLs!
+    expect(editorBuffer).toContain(
+      `<video src="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/videos/${hv}.mp4" poster="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/posters/${hv}_0.jpg"`
+    );
+    expect(editorBuffer).not.toContain("![[attachments/pasted.mp4]]");
+
+    // 3. Cleaned up the local pasted attachment safely
+    expect(trashed).toEqual(["attachments/pasted.mp4"]);
+
+    // 4. Local index upgraded to canonical keys
+    expect(store.getIndexEntry(hv)?.objectKey).toBe(`obsidian/videos/${hv}.mp4`);
+    expect(store.getIndexEntry(hv)?.posterKey).toBe(`obsidian/posters/${hv}_0.jpg`);
+  });
+
   it("refuses local cleanup if reference verification is not confident", async () => {
     const { app, trashed, files } = createFakeVaultApp(
       { "note.md": "已同步 ![](https://example.com/a.webp)" },

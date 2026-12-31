@@ -13,7 +13,7 @@
  *   - Works even if the user switched away to another note.
  */
 
-import { App, TFile } from "obsidian";
+import { App, MarkdownView, TFile } from "obsidian";
 import { resolveMediaFile, scanNoteMedia } from "../scanner/MediaScanner";
 import { MediaCategory, MediaDisplayMeta, ScannedMediaReference } from "../types";
 
@@ -24,6 +24,38 @@ export interface ReplacementTarget {
   posterUrl?: string;
   /** Category of uploaded media */
   category: Exclude<MediaCategory, "unsupported">;
+}
+
+/**
+ * Find an open MarkdownView currently editing `notePath`, if any.
+ */
+export function findOpenMarkdownView(app: App, notePath: string): MarkdownView | null {
+  const workspace = app.workspace as unknown as {
+    getLeavesOfType?: (type: string) => Array<{ view?: unknown }>;
+  };
+  if (!workspace || typeof workspace.getLeavesOfType !== "function") {
+    return null;
+  }
+  const leaves = workspace.getLeavesOfType("markdown");
+  for (const leaf of leaves) {
+    const view = leaf?.view as MarkdownView | undefined;
+    if (view && view.file?.path === notePath && view.editor && typeof view.editor.getValue === "function") {
+      return view;
+    }
+  }
+  return null;
+}
+
+/**
+ * Read the live content of a note: prefers an open MarkdownView's in-memory editor buffer
+ * (which includes unsaved edits from recent paste/drop/typing), falling back to `vault.read`.
+ */
+export async function readLiveNoteContent(app: App, noteFile: TFile): Promise<string> {
+  const openView = findOpenMarkdownView(app, noteFile.path);
+  if (openView?.editor) {
+    return openView.editor.getValue();
+  }
+  return app.vault.read(noteFile);
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -140,6 +172,11 @@ export class NoteUpdater {
   /**
    * Atomically replace all live references in `noteFile` that resolve to `localAttachmentPath`
    * (or match any of `fallbackRawTargets` if the file was already resolved before).
+   *
+   * If `noteFile` is currently open in a MarkdownView, applies surgical `editor.replaceRange`
+   * edits directly to the live editor buffer (avoiding Obsidian's ~2s auto-save flush delay on
+   * fast dedup hits after paste/drop) and preserves cursor position and concurrent typing.
+   * Otherwise uses `vault.process` on the file directly.
    */
   async replaceAttachmentReferences(
     noteFile: TFile,
@@ -148,22 +185,50 @@ export class NoteUpdater {
     fallbackRawTargets: string[] = []
   ): Promise<{ replacedCount: number }> {
     const rawTargetSet = new Set(fallbackRawTargets);
+    const isMatch = (ref: ScannedMediaReference): boolean => {
+      const resolved = resolveMediaFile(this.app, ref, noteFile.path);
+      if (resolved) {
+        return resolved.path === localAttachmentPath;
+      }
+      return rawTargetSet.has(ref.rawTarget) || rawTargetSet.has(ref.decodedTarget);
+    };
 
     return this.withNoteLock(noteFile.path, async () => {
+      const openView = findOpenMarkdownView(this.app, noteFile.path);
+      if (openView?.editor) {
+        const editor = openView.editor;
+        const latestContent = editor.getValue();
+        const { localMedia } = scanNoteMedia(latestContent);
+        const matching = localMedia.filter(isMatch);
+
+        if (matching.length > 0) {
+          // Apply surgical replacements in descending offset order so positions remain exact
+          const descending = [...matching].sort((a, b) => b.start - a.start);
+          for (const ref of descending) {
+            const replacement = buildRemoteMediaMarkup(target, ref.displayMeta);
+            editor.replaceRange(
+              replacement,
+              editor.offsetToPos(ref.start),
+              editor.offsetToPos(ref.end)
+            );
+          }
+          // Flush editor changes to disk promptly when supported
+          const saveable = openView as unknown as { save?: () => Promise<void> };
+          if (typeof saveable.save === "function") {
+            try {
+              await saveable.save();
+            } catch {
+              // Non-fatal: Obsidian will auto-save shortly
+            }
+          }
+          return { replacedCount: matching.length };
+        }
+      }
+
       let replacedCount = 0;
 
       await this.app.vault.process(noteFile, (latestContent) => {
-        const res = replaceMatchingReferencesInContent(
-          latestContent,
-          (ref) => {
-            const resolved = resolveMediaFile(this.app, ref, noteFile.path);
-            if (resolved) {
-              return resolved.path === localAttachmentPath;
-            }
-            return rawTargetSet.has(ref.rawTarget) || rawTargetSet.has(ref.decodedTarget);
-          },
-          target
-        );
+        const res = replaceMatchingReferencesInContent(latestContent, isMatch, target);
         replacedCount = res.replacedCount;
         return res.updatedContent;
       });

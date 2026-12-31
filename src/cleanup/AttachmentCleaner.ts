@@ -13,6 +13,7 @@
  */
 
 import { App, TFile } from "obsidian";
+import { readLiveNoteContent } from "../note/NoteUpdater";
 import { resolveMediaFile, scanNoteMedia } from "../scanner/MediaScanner";
 import { getBasename } from "../utils/format";
 
@@ -149,9 +150,9 @@ export class AttachmentCleaner {
       return { cleaned: false, reason: "本地附件已不存在" };
     }
 
-    // Condition 3: Re-scan current note to verify zero remaining references to this file
+    // Condition 3: Re-scan current note (live editor buffer if open) to verify zero remaining references
     try {
-      const latestNoteContent = await this.app.vault.read(ctx.syncedNoteFile);
+      const latestNoteContent = await readLiveNoteContent(this.app, ctx.syncedNoteFile);
       const { localMedia } = scanNoteMedia(latestNoteContent);
       for (const ref of localMedia) {
         const resolved = resolveMediaFile(this.app, ref, ctx.syncedNoteFile.path);

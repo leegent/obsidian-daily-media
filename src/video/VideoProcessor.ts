@@ -121,46 +121,74 @@ export class VideoProcessor {
       return entry;
     }
 
-    // Cloud transcode mode: check if there is already a failed task for this hash we can resubmit
+    // Cloud transcode mode: always compute canonical output keys (never inherit legacy keys)
     const existingTask = this.store.getTranscodeTask(hash);
-    if (existingTask && existingTask.status === "transcode_failed") {
-      const tempHead = await cosClient.headObject(existingTask.tempKey);
-      if (tempHead.exists) {
-        await this.resubmitFailedTask(hash, cosClient, settings.pathPrefix);
-        const entry: MediaIndexEntry = {
-          hash,
-          originalType: originalMime,
-          originalExt: cleanExt,
-          originalSize: source.size,
-          finalSize: 0,
-          category: "video",
-          objectKey: existingTask.videoKey,
-          posterKey: existingTask.posterKey,
-          tempKey: existingTask.tempKey,
-          uploadedAt: existingTask.submittedAt,
-          status: "transcoding",
-          finalMimeType: "video/mp4",
-        };
-        await this.mediaIndex.recordEntry(entry, cosClient, settings.pathPrefix);
-        onProgress?.(source.size, source.size);
-        return entry;
-      }
+    const canonicalKeys = this.computeCloudTranscodeKeys(
+      settings.pathPrefix,
+      hash,
+      cleanExt,
+      settings.autoGeneratePoster,
+      now
+    );
+    const keys = {
+      tempKey: existingTask?.tempKey || canonicalKeys.tempKey,
+      videoKey: canonicalKeys.videoKey,
+      posterKey: canonicalKeys.posterKey,
+    };
+
+    // If temp source already exists on COS with matching size, re-trigger CI via CopyObject
+    // without re-uploading the full video payload!
+    let existingTempExists = false;
+    try {
+      const tempHead = await cosClient.headObject(keys.tempKey);
+      existingTempExists = tempHead.exists && tempHead.contentLength === source.size;
+    } catch {
+      existingTempExists = false;
     }
 
-    // Reuse keys from an interrupted uploading checkpoint if present so year/month stays consistent
-    const keys = existingTask
-      ? {
-          tempKey: existingTask.tempKey,
-          videoKey: existingTask.videoKey,
-          posterKey: settings.autoGeneratePoster ? existingTask.posterKey : undefined,
-        }
-      : this.computeCloudTranscodeKeys(
-          settings.pathPrefix,
-          hash,
-          cleanExt,
-          settings.autoGeneratePoster,
-          now
-        );
+    if (existingTempExists) {
+      const nowIso = now.toISOString();
+      await cosClient.copyObject(keys.tempKey, keys.tempKey, {
+        "x-cos-metadata-directive": "Replaced",
+        "Content-Type": originalMime,
+        "x-cos-meta-resubmit-at": nowIso,
+      });
+
+      const resubmittedTask: TranscodeTask = {
+        hash,
+        tempKey: keys.tempKey,
+        videoKey: keys.videoKey,
+        posterKey: keys.posterKey,
+        status: "transcoding",
+        notePath,
+        originalName,
+        originalSize: source.size,
+        submittedAt: nowIso,
+        lastCheckedAt: nowIso,
+        tempCleaned: false,
+        retryCount: (existingTask?.retryCount ?? 0) + 1,
+        lastError: undefined,
+      };
+      await this.store.upsertTranscodeTask(resubmittedTask);
+
+      const entry: MediaIndexEntry = {
+        hash,
+        originalType: originalMime,
+        originalExt: cleanExt,
+        originalSize: source.size,
+        finalSize: 0,
+        category: "video",
+        objectKey: keys.videoKey,
+        posterKey: keys.posterKey,
+        tempKey: keys.tempKey,
+        uploadedAt: nowIso,
+        status: "transcoding",
+        finalMimeType: "video/mp4",
+      };
+      await this.mediaIndex.recordEntry(entry, cosClient, settings.pathPrefix);
+      onProgress?.(source.size, source.size);
+      return entry;
+    }
 
     const task: TranscodeTask = {
       hash,

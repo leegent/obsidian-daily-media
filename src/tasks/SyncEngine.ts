@@ -15,7 +15,7 @@ import { AttachmentCleaner } from "../cleanup/AttachmentCleaner";
 import { blobDataSource, CosClient, CosError, DataSource, uint8ArrayDataSource } from "../cos/CosClient";
 import { MediaIndex } from "../dedup/MediaIndex";
 import { ImageProcessor } from "../image/ImageProcessor";
-import { NoteUpdater } from "../note/NoteUpdater";
+import { NoteUpdater, readLiveNoteContent } from "../note/NoteUpdater";
 import { resolveMediaFile, scanNoteMedia } from "../scanner/MediaScanner";
 import { CredentialStore } from "../settings/CredentialStore";
 import {
@@ -242,7 +242,7 @@ export class SyncEngine {
           uniqueJobs.set(job.file.path, job);
         }
       } else {
-        const content = await this.app.vault.read(noteFile);
+        const content = await readLiveNoteContent(this.app, noteFile);
         const scan = scanNoteMedia(content);
         summary.skippedCount = scan.skippedRemoteCount + scan.skippedUnsupportedCount;
 
