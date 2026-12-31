@@ -58,7 +58,14 @@ export class VideoProcessor {
   }
 
   /**
-   * Compute deterministic COS keys for a cloud-transcoded video using first-upload year/month.
+   * Compute deterministic COS keys for a cloud-transcoded video.
+   *
+   * Tencent Cloud CI workflow rules:
+   * - Temp source: `{prefix}/temp/{YYYY}/{MM}/{hash}.{origExt}` (triggers CI on `/{prefix}/temp/`)
+   * - Transcode output (`目标路径: {prefix}/videos/`, `目标文件名: ${InputName}.${ext}`):
+   *   `{prefix}/videos/{hash}.mp4`
+   * - Snapshot output (`目标路径: {prefix}/posters/`, `目标截图文件名: ${InputName}_${Number}.jpg`):
+   *   `{prefix}/posters/{hash}_0.jpg` (CI snapshot requires `${Number}` starting at 0 and outputs JPG)
    */
   computeCloudTranscodeKeys(
     pathPrefix: string,
@@ -67,11 +74,10 @@ export class VideoProcessor {
     includePoster: boolean,
     date: Date = new Date()
   ): { tempKey: string; videoKey: string; posterKey?: string } {
-    const tempKey = buildMediaObjectKey(pathPrefix, "temp", hash, originalExt, date);
-    const videoKey = buildMediaObjectKey(pathPrefix, "videos", hash, "mp4", date);
-    const posterKey = includePoster
-      ? buildMediaObjectKey(pathPrefix, "posters", hash, "webp", date)
-      : undefined;
+    const cleanPrefix = pathPrefix.trim().replace(/^\/+|\/+$/g, "") || "obsidian";
+    const tempKey = buildMediaObjectKey(cleanPrefix, "temp", hash, originalExt, date);
+    const videoKey = `${cleanPrefix}/videos/${hash}.mp4`;
+    const posterKey = includePoster ? `${cleanPrefix}/posters/${hash}_0.jpg` : undefined;
     return { tempKey, videoKey, posterKey };
   }
 

@@ -301,8 +301,8 @@ describe("VideoProcessor cloud transcode lifecycle", () => {
 
     expect(entry.status).toBe("transcoding");
     expect(entry.tempKey).toBe("obsidian/temp/2026/12/vidabc.mov");
-    expect(entry.objectKey).toBe("obsidian/videos/2026/12/vidabc.mp4");
-    expect(entry.posterKey).toBe("obsidian/posters/2026/12/vidabc.webp");
+    expect(entry.objectKey).toBe("obsidian/videos/vidabc.mp4");
+    expect(entry.posterKey).toBe("obsidian/posters/vidabc_0.jpg");
     expect(state.objects.has("obsidian/temp/2026/12/vidabc.mov")).toBe(true);
 
     // Before CI finishes: check keeps temp file intact
@@ -311,15 +311,15 @@ describe("VideoProcessor cloud transcode lifecycle", () => {
     expect(state.objects.has("obsidian/temp/2026/12/vidabc.mov")).toBe(true);
 
     // Simulate Tencent Cloud CI finishing transcode + snapshot
-    state.objects.set("obsidian/videos/2026/12/vidabc.mp4", {
+    state.objects.set("obsidian/videos/vidabc.mp4", {
       data: new Uint8Array(1024),
       contentType: "video/mp4",
       etag: '"mp4"',
     });
-    state.objects.set("obsidian/posters/2026/12/vidabc.webp", {
+    state.objects.set("obsidian/posters/vidabc_0.jpg", {
       data: new Uint8Array(256),
-      contentType: "image/webp",
-      etag: '"webp"',
+      contentType: "image/jpeg",
+      etag: '"jpg"',
     });
 
     // First cleanup fails (failDeleteOnce=true) -> task marked transcoded, tempCleaned=false

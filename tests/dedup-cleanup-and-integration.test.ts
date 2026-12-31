@@ -402,10 +402,12 @@ describe("Cross-device deduplication, credential isolation & safe attachment cle
     expect(lines[1]).toContain(`/obsidian/images/`);
     expect(lines[1]).toContain(`${h1}.jpg`);
     expect(lines[2]).toContain(`${h2}.png`);
-    expect(lines[3]).toContain(`<video src="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/videos/`);
-    expect(lines[3]).toContain(`${hv}.mp4"`);
-    expect(lines[3]).toContain(`poster="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/posters/`);
-    expect(lines[3]).toContain(`${hv}.webp"`);
+    expect(lines[3]).toContain(
+      `<video src="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/videos/${hv}.mp4"`
+    );
+    expect(lines[3]).toContain(
+      `poster="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/posters/${hv}_0.jpg"`
+    );
     expect(lines[3]).toContain(`controls playsinline preload="none"`);
     expect(lines[4]).toContain(`<audio src="https://b-125.cos.ap-shanghai.myqcloud.com/obsidian/audio/`);
     expect(lines[4]).toContain(`${ha}.m4a" controls preload="none"></audio>`);
