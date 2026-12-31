@@ -6,7 +6,7 @@
  * - Startup recovery & periodic cloud transcoding task verification
  */
 
-import { Editor, MarkdownFileInfo, MarkdownView, Platform, Plugin } from "obsidian";
+import { Editor, MarkdownFileInfo, MarkdownView, Platform, Plugin, TAbstractFile, TFile } from "obsidian";
 import { AttachmentCleaner } from "./cleanup/AttachmentCleaner";
 import { MediaIndex } from "./dedup/MediaIndex";
 import { ImageProcessor } from "./image/ImageProcessor";
@@ -17,15 +17,20 @@ import { SyncEngine } from "./tasks/SyncEngine";
 import { TaskStore } from "./tasks/TaskStore";
 import { PersistedPluginData } from "./types";
 import { FeedbackManager } from "./ui/FeedbackManager";
+import { classifyMediaType } from "./utils/mediaTypes";
 import { VideoProcessor } from "./video/VideoProcessor";
 
 const TRANSCODE_POLL_INTERVAL_MS = 60 * 1000; // Check pending cloud transcodes every 60s
+const NATIVE_PASTE_WINDOW_MS = 2500; // Catch attachments created by macOS Finder native pasteboard
 
 export default class DailyMediaPlugin extends Plugin {
   store!: TaskStore;
   credentials!: CredentialStore;
   private syncEngine!: SyncEngine;
   private feedback!: FeedbackManager;
+  private lastDesktopInsert: { noteFile: TFile; time: number } | null = null;
+  private pendingNativeFiles: TFile[] = [];
+  private pendingNativeTimer: number | null = null;
 
   async onload(): Promise<void> {
     // 1. Initialize stores (credentials isolated in device-local storage; settings/index/tasks in data.json)
@@ -104,6 +109,17 @@ export default class DailyMediaPlugin extends Plugin {
           }
         )
       );
+
+      // macOS Finder Cmd+C -> Cmd+V on video/media files often leaves DOM clipboardData.files empty,
+      // letting Obsidian's native Electron pasteboard handler create the vault attachment instead.
+      // Watch vault file creation strictly within a short window after a desktop paste/drop event.
+      this.app.workspace.onLayoutReady(() => {
+        this.registerEvent(
+          this.app.vault.on("create", (file: TAbstractFile) => {
+            this.onVaultFileCreatedAfterDesktopInsert(file);
+          })
+        );
+      });
     }
 
     // 7. Register Settings Tab
@@ -122,6 +138,10 @@ export default class DailyMediaPlugin extends Plugin {
   }
 
   onunload(): void {
+    if (this.pendingNativeTimer !== null) {
+      window.clearTimeout(this.pendingNativeTimer);
+      this.pendingNativeTimer = null;
+    }
     this.feedback?.dismissProgress();
   }
 
@@ -132,6 +152,32 @@ export default class DailyMediaPlugin extends Plugin {
       return;
     }
     await this.syncEngine.syncNote(activeFile);
+  }
+
+  private onVaultFileCreatedAfterDesktopInsert(file: TAbstractFile): void {
+    if (!(file instanceof TFile)) return;
+    if (!this.store.getSettings().desktopAutoUpload) return;
+    if (!this.credentials.hasCredentials() || !this.store.getSettings().bucket.trim()) return;
+    if (this.syncEngine.isPluginCreatedAttachment(file.path)) return;
+
+    const ctx = this.lastDesktopInsert;
+    if (!ctx || Date.now() - ctx.time > NATIVE_PASTE_WINDOW_MS) return;
+
+    if (classifyMediaType(file.name) === "unsupported") return;
+
+    this.pendingNativeFiles.push(file);
+    if (this.pendingNativeTimer !== null) {
+      window.clearTimeout(this.pendingNativeTimer);
+    }
+
+    const targetNote = ctx.noteFile;
+    this.pendingNativeTimer = window.setTimeout(() => {
+      this.pendingNativeTimer = null;
+      const batch = this.pendingNativeFiles.splice(0, this.pendingNativeFiles.length);
+      if (batch.length > 0) {
+        void this.syncEngine.syncNativeInsertedFiles(targetNote, batch);
+      }
+    }, 250);
   }
 
   private onDesktopPaste(
@@ -147,7 +193,10 @@ export default class DailyMediaPlugin extends Plugin {
     if (!noteFile || noteFile.extension.toLowerCase() !== "md") return;
 
     const clipboard = evt.clipboardData;
-    if (!clipboard) return;
+    if (!clipboard) {
+      this.lastDesktopInsert = { noteFile, time: Date.now() };
+      return;
+    }
 
     // Collect files from clipboardData.files (or fallback to DataTransferItemList for screenshots)
     const rawFiles: File[] = [];
@@ -167,7 +216,8 @@ export default class DailyMediaPlugin extends Plugin {
     }
 
     if (rawFiles.length === 0) {
-      // Plain text / Markdown paste -> do not intercept
+      // Plain text paste OR macOS Finder Cmd+C file paste handled natively by Obsidian Electron
+      this.lastDesktopInsert = { noteFile, time: Date.now() };
       return;
     }
 
@@ -194,7 +244,10 @@ export default class DailyMediaPlugin extends Plugin {
     if (!noteFile || noteFile.extension.toLowerCase() !== "md") return;
 
     const dt = evt.dataTransfer;
-    if (!dt || !dt.files || dt.files.length === 0) return;
+    if (!dt || !dt.files || dt.files.length === 0) {
+      this.lastDesktopInsert = { noteFile, time: Date.now() };
+      return;
+    }
 
     const rawFiles: File[] = [];
     for (let i = 0; i < dt.files.length; i++) {

@@ -608,58 +608,103 @@ export class SyncEngine {
    * 4. Immediately syncs those files in the background without blocking editing.
    *    If upload fails, the recoverable local attachment & embed stay intact for manual retry!
    */
+  /** Track files created directly by handleDesktopMediaInsert to avoid double-triggering on vault create */
+  private readonly pluginCreatedPaths = new Set<string>();
+
+  isPluginCreatedAttachment(filePath: string): boolean {
+    if (this.pluginCreatedPaths.has(filePath)) {
+      this.pluginCreatedPaths.delete(filePath);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Sync media files that Obsidian's native macOS Finder pasteboard handler just created in the vault.
+   */
+  async syncNativeInsertedFiles(noteFile: TFile, createdFiles: TFile[]): Promise<void> {
+    const explicitJobs: UniqueFileJob[] = [];
+    for (const f of createdFiles) {
+      const category = classifyMediaType(f.name);
+      if (category === "unsupported") continue;
+      explicitJobs.push({
+        file: f,
+        category,
+        rawTargets: [f.path, f.name],
+        size: f.stat?.size ?? 0,
+      });
+    }
+    if (explicitJobs.length === 0) return;
+
+    try {
+      await this.syncNote(noteFile, {
+        explicitJobs,
+        silentIfEmpty: true,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.feedback.showError(`媒体同步失败：${msg}`);
+    }
+  }
+
   async handleDesktopMediaInsert(
     editor: Editor,
     noteFile: TFile,
     mediaFiles: File[]
   ): Promise<void> {
-    const explicitJobs: UniqueFileJob[] = [];
-    const embedLines: string[] = [];
-    const timestamp = Date.now();
+    try {
+      const explicitJobs: UniqueFileJob[] = [];
+      const embedLines: string[] = [];
+      const timestamp = Date.now();
 
-    for (let i = 0; i < mediaFiles.length; i++) {
-      const f = mediaFiles[i];
-      const extFromName = getExtension(f.name);
-      const extFromMime = getExtensionForMimeType(f.type);
-      const ext = extFromName || extFromMime || "png";
-      const safeName =
-        f.name && extFromName
-          ? f.name
-          : `pasted-media-${timestamp}-${i + 1}.${ext}`;
+      for (let i = 0; i < mediaFiles.length; i++) {
+        const f = mediaFiles[i];
+        const extFromName = getExtension(f.name);
+        const extFromMime = getExtensionForMimeType(f.type);
+        const ext = extFromName || extFromMime || "png";
+        const safeName =
+          f.name && extFromName
+            ? f.name
+            : `pasted-media-${timestamp}-${i + 1}.${ext}`;
 
-      const category = classifyMediaType(safeName, f.type);
-      if (category === "unsupported") continue;
+        const category = classifyMediaType(safeName, f.type);
+        if (category === "unsupported") continue;
 
-      const buf = await f.arrayBuffer();
-      const targetPath = await this.app.fileManager.getAvailablePathForAttachment(
-        safeName,
-        noteFile.path
-      );
-      const created = await this.app.vault.createBinary(targetPath, buf);
+        const buf = await f.arrayBuffer();
+        const targetPath = await this.app.fileManager.getAvailablePathForAttachment(
+          safeName,
+          noteFile.path
+        );
+        this.pluginCreatedPaths.add(targetPath);
+        const created = await this.app.vault.createBinary(targetPath, buf);
 
-      // Use Obsidian's native markdown link generator so path matches user's vault format
-      const linkText = this.app.fileManager.generateMarkdownLink(created, noteFile.path);
-      const embed = linkText.startsWith("!") ? linkText : `!${linkText}`;
-      embedLines.push(embed);
+        // Use Obsidian's native markdown link generator so path matches user's vault format
+        const linkText = this.app.fileManager.generateMarkdownLink(created, noteFile.path);
+        const embed = linkText.startsWith("!") ? linkText : `!${linkText}`;
+        embedLines.push(embed);
 
-      explicitJobs.push({
-        file: created,
-        category,
-        rawTargets: [created.path, created.name],
-        size: buf.byteLength,
-      });
-    }
+        explicitJobs.push({
+          file: created,
+          category,
+          rawTargets: [created.path, created.name],
+          size: buf.byteLength,
+        });
+      }
 
-    if (embedLines.length > 0) {
-      editor.replaceSelection(embedLines.join("\n"));
-    }
+      if (embedLines.length > 0) {
+        editor.replaceSelection(embedLines.join("\n"));
+      }
 
-    if (explicitJobs.length > 0) {
-      // Kick off non-blocking background sync scoped strictly to the newly inserted files
-      void this.syncNote(noteFile, {
-        explicitJobs,
-        silentIfEmpty: true,
-      });
+      if (explicitJobs.length > 0) {
+        // Kick off non-blocking background sync scoped strictly to the newly inserted files
+        void this.syncNote(noteFile, {
+          explicitJobs,
+          silentIfEmpty: true,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.feedback.showError(`粘贴/拖拽媒体处理失败：${msg}`);
     }
   }
 
