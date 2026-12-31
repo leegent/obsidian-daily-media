@@ -1,6 +1,6 @@
 {
   "name": "obsidian-daily-media",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Compress and upload note images, videos, and audio to Tencent Cloud COS with cloud transcoding, link replacement, and local cleanup.",
   "main": "main.js",
@@ -36,7 +36,7 @@
     "esbuild": "^0.24.2",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.6.0",
-    "obsidian": "^1.7.2",
+    "obsidian": "^1.13.1",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.46.0",
     "vitest": "^2.1.8"

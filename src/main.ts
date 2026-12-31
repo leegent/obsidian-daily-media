@@ -102,7 +102,10 @@ export default class DailyMediaPlugin extends Plugin {
         this.app.workspace.on(
           "editor-paste",
           (evt: ClipboardEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
-            this.onDesktopPaste(evt, editor, info);
+            if (evt.defaultPrevented) return;
+            if (this.onDesktopPaste(evt, editor, info)) {
+              evt.preventDefault();
+            }
           }
         )
       );
@@ -111,7 +114,10 @@ export default class DailyMediaPlugin extends Plugin {
         this.app.workspace.on(
           "editor-drop",
           (evt: DragEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
-            this.onDesktopDrop(evt, editor, info);
+            if (evt.defaultPrevented) return;
+            if (this.onDesktopDrop(evt, editor, info)) {
+              evt.preventDefault();
+            }
           }
         )
       );
@@ -190,18 +196,17 @@ export default class DailyMediaPlugin extends Plugin {
     evt: ClipboardEvent,
     editor: Editor,
     info: MarkdownView | MarkdownFileInfo
-  ): void {
-    if (evt.defaultPrevented) return;
-    if (!this.store.getSettings().desktopAutoUpload) return;
-    if (!this.credentials.hasCredentials() || !this.store.getSettings().bucket.trim()) return;
+  ): boolean {
+    if (!this.store.getSettings().desktopAutoUpload) return false;
+    if (!this.credentials.hasCredentials() || !this.store.getSettings().bucket.trim()) return false;
 
     const noteFile = info.file ?? this.app.workspace.getActiveFile();
-    if (!noteFile || noteFile.extension.toLowerCase() !== "md") return;
+    if (!noteFile || noteFile.extension.toLowerCase() !== "md") return false;
 
     const clipboard = evt.clipboardData;
     if (!clipboard) {
       this.lastDesktopInsert = { noteFile, time: Date.now() };
-      return;
+      return false;
     }
 
     // Collect files from clipboardData.files (or fallback to DataTransferItemList for screenshots)
@@ -224,35 +229,34 @@ export default class DailyMediaPlugin extends Plugin {
     if (rawFiles.length === 0) {
       // Plain text paste OR macOS Finder Cmd+C file paste handled natively by Obsidian Electron
       this.lastDesktopInsert = { noteFile, time: Date.now() };
-      return;
+      return false;
     }
 
     const mediaFiles = this.syncEngine.filterSupportedMediaFiles(rawFiles);
     if (mediaFiles.length === 0 || mediaFiles.length !== rawFiles.length) {
       // Contains non-media attachments (e.g. PDF/zip) -> let Obsidian handle natively
-      return;
+      return false;
     }
 
-    evt.preventDefault();
     void this.syncEngine.handleDesktopMediaInsert(editor, noteFile, mediaFiles);
+    return true;
   }
 
   private onDesktopDrop(
     evt: DragEvent,
     editor: Editor,
     info: MarkdownView | MarkdownFileInfo
-  ): void {
-    if (evt.defaultPrevented) return;
-    if (!this.store.getSettings().desktopAutoUpload) return;
-    if (!this.credentials.hasCredentials() || !this.store.getSettings().bucket.trim()) return;
+  ): boolean {
+    if (!this.store.getSettings().desktopAutoUpload) return false;
+    if (!this.credentials.hasCredentials() || !this.store.getSettings().bucket.trim()) return false;
 
     const noteFile = info.file ?? this.app.workspace.getActiveFile();
-    if (!noteFile || noteFile.extension.toLowerCase() !== "md") return;
+    if (!noteFile || noteFile.extension.toLowerCase() !== "md") return false;
 
     const dt = evt.dataTransfer;
     if (!dt || !dt.files || dt.files.length === 0) {
       this.lastDesktopInsert = { noteFile, time: Date.now() };
-      return;
+      return false;
     }
 
     const rawFiles: File[] = [];
@@ -264,10 +268,10 @@ export default class DailyMediaPlugin extends Plugin {
     const mediaFiles = this.syncEngine.filterSupportedMediaFiles(rawFiles);
     if (mediaFiles.length === 0 || mediaFiles.length !== rawFiles.length) {
       // Let Obsidian handle non-media or mixed drops natively
-      return;
+      return false;
     }
 
-    evt.preventDefault();
     void this.syncEngine.handleDesktopMediaInsert(editor, noteFile, mediaFiles);
+    return true;
   }
 }

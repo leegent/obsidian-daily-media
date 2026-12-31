@@ -4,28 +4,11 @@
  * Security guarantees (PRD Section 13.5):
  * - Credentials are NEVER written to plugin data.json (prevents accidental sync via Obsidian Sync / Git / iCloud).
  * - Credentials are NEVER written to notes or logs.
- * - Uses Obsidian's native SecretStorage (Obsidian 1.11+) when available, otherwise falls back to
- *   Obsidian's vault-scoped localStorage (`app.saveLocalStorage` / `window.localStorage`), both of which
- *   work identically on Desktop and Android Mobile and stay strictly local to the device.
+ * - Uses Obsidian's official SecretStorage API (Obsidian 1.11.0+, Desktop & Mobile).
  */
 
 import { App } from "obsidian";
 import { CosCredentials } from "../types";
-
-interface ObsidianSecretStorageLike {
-  getSecret(name: string): string | null;
-  setSecret(name: string, value: string): void;
-}
-
-interface ObsidianLocalStorageAppLike {
-  appId?: string;
-  secretStorage?: ObsidianSecretStorageLike;
-  loadLocalStorage?: (key: string) => unknown;
-  saveLocalStorage?: (key: string, data: unknown) => void;
-  vault?: {
-    getName?: () => string;
-  };
-}
 
 const SECRET_ID_KEY = "daily-media-cos-secret-id";
 const SECRET_KEY_KEY = "daily-media-cos-secret-key";
@@ -38,29 +21,26 @@ export interface CredentialStorageBackend {
 }
 
 /**
- * Create the most secure available device-local backend for the current Obsidian version.
+ * Create the device-local credential backend powered by Obsidian's official SecretStorage API.
  */
 export function createObsidianCredentialBackend(app: App): CredentialStorageBackend {
-  const appExt = app as unknown as ObsidianLocalStorageAppLike;
-
-  // 1. Prefer Obsidian native SecretStorage API when available
+  const secretStorage = app.secretStorage;
   if (
-    appExt.secretStorage &&
-    typeof appExt.secretStorage.getSecret === "function" &&
-    typeof appExt.secretStorage.setSecret === "function"
+    secretStorage &&
+    typeof secretStorage.getSecret === "function" &&
+    typeof secretStorage.setSecret === "function"
   ) {
-    const ss = appExt.secretStorage;
     return {
       get(key: string): string | null {
         try {
-          return ss.getSecret(key) ?? null;
+          return secretStorage.getSecret(key) ?? null;
         } catch {
           return null;
         }
       },
       set(key: string, value: string): void {
         try {
-          ss.setSecret(key, value);
+          secretStorage.setSecret(key, value);
         } catch {
           // Ignore storage error
         }
@@ -68,55 +48,17 @@ export function createObsidianCredentialBackend(app: App): CredentialStorageBack
     };
   }
 
-  // 2. Fallback: Obsidian vault-scoped localStorage API (Obsidian 1.7.2+, Desktop + Mobile)
-  if (
-    typeof appExt.loadLocalStorage === "function" &&
-    typeof appExt.saveLocalStorage === "function"
-  ) {
-    return {
-      get(key: string): string | null {
-        try {
-          const val = appExt.loadLocalStorage!(key);
-          return typeof val === "string" ? val : null;
-        } catch {
-          return null;
-        }
-      },
-      set(key: string, value: string): void {
-        try {
-          appExt.saveLocalStorage!(key, value);
-        } catch {
-          // Ignore
-        }
-      },
-    };
-  }
-
-  // 3. Fallback: standard browser/WebView localStorage scoped by vault identifier
-  const scope = appExt.appId || appExt.vault?.getName?.() || "default";
-  const prefix = `daily-media:${scope}:`;
+  // In-memory fallback for non-Obsidian unit test environments
+  const mem = new Map<string, string>();
   return {
     get(key: string): string | null {
-      try {
-        if (typeof window !== "undefined" && window.localStorage) {
-          return window.localStorage.getItem(prefix + key);
-        }
-      } catch {
-        // Ignore
-      }
-      return null;
+      return mem.get(key) ?? null;
     },
     set(key: string, value: string): void {
-      try {
-        if (typeof window !== "undefined" && window.localStorage) {
-          if (value) {
-            window.localStorage.setItem(prefix + key, value);
-          } else {
-            window.localStorage.removeItem(prefix + key);
-          }
-        }
-      } catch {
-        // Ignore
+      if (value) {
+        mem.set(key, value);
+      } else {
+        mem.delete(key);
       }
     },
   };

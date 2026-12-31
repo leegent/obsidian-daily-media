@@ -1,8 +1,8 @@
 {
   "id": "daily-media",
   "name": "Daily Media",
-  "version": "1.0.0",
-  "minAppVersion": "1.6.0",
+  "version": "1.0.1",
+  "minAppVersion": "1.11.4",
   "description": "Compress and upload note images, videos, and audio to Tencent Cloud COS with cloud transcoding, link replacement, and local cleanup.",
   "author": "Leegent",
   "authorUrl": "https://github.com/leegent",

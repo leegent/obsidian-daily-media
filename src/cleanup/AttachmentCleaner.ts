@@ -84,30 +84,6 @@ export class ObsidianReferenceChecker implements VaultReferenceChecker {
         }
       }
 
-      // 3. Conservative HTML media tag guard: Obsidian's metadataCache does not index raw
-      // `<img src="...">`, `<video src="...">`, or `<audio src="...">` tags in other notes.
-      // Scan markdown notes in cachedRead if vault size is reasonable (<= 2000 notes) to avoid
-      // deleting an attachment referenced via HTML in another note.
-      const mdFiles = this.app.vault.getMarkdownFiles();
-      if (mdFiles.length <= 2000) {
-        const encodedBasename = encodeURIComponent(basename);
-        for (const mdFile of mdFiles) {
-          if (mdFile.path === excludeNotePath) continue;
-          const text = await this.app.vault.cachedRead(mdFile);
-          if (!text.includes(basename) && !text.includes(encodedBasename)) {
-            continue;
-          }
-          // Fast substring hit — confirm with actual scanner
-          const { localMedia } = scanNoteMedia(text);
-          for (const ref of localMedia) {
-            const resolved = resolveMediaFile(this.app, ref, mdFile.path);
-            if (resolved && resolved.path === attachmentFile.path) {
-              return { referenced: true, confident: true, referencedBy: mdFile.path };
-            }
-          }
-        }
-      }
-
       return { referenced: false, confident: true };
     } catch {
       // Any error during reference verification -> conservative keep
@@ -179,16 +155,9 @@ export class AttachmentCleaner {
       };
     }
 
-    // All 5 conditions satisfied -> move to Obsidian Trash (never permanent delete)
+    // All 5 conditions satisfied -> move to Trash via FileManager (respects user trash preference)
     try {
-      const fileManager = this.app.fileManager as unknown as {
-        trashFile?: (file: TFile) => Promise<void>;
-      };
-      if (fileManager && typeof fileManager.trashFile === "function") {
-        await fileManager.trashFile(existing);
-      } else {
-        await this.app.vault.trash(existing, false);
-      }
+      await this.app.fileManager.trashFile(existing);
       return { cleaned: true, reason: "已移入回收站" };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

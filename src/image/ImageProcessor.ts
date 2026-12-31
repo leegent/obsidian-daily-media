@@ -107,7 +107,7 @@ export async function defaultBrowserWebpEncoder(input: ImageEncodeInput): Promis
     }
 
     const target = computeScaledDimensions(srcWidth, srcHeight, input.maxEdge);
-    canvas = document.createElement("canvas");
+    canvas = createEl("canvas");
     canvas.width = target.width;
     canvas.height = target.height;
 

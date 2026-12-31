@@ -83,7 +83,13 @@ function createFakeVaultApp(initialNotes: Record<string, string>, initialBinarie
       const counts: Record<string, number> = {};
       for (const binPath of binaries.keys()) {
         const base = binPath.split("/").pop()!;
-        if (content.includes(`![[${binPath}]]`) || content.includes(`![[${base}]]`) || content.includes(`(${binPath})`)) {
+        if (
+          content.includes(`![[${binPath}]]`) ||
+          content.includes(`![[${binPath}|`) ||
+          content.includes(`![[${base}]]`) ||
+          content.includes(`![[${base}|`) ||
+          content.includes(`(${binPath})`)
+        ) {
           counts[binPath] = (counts[binPath] ?? 0) + 1;
         }
       }

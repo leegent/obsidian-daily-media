@@ -36,7 +36,7 @@ Compress and upload images, videos, and audio in your notes to Tencent Cloud COS
 
 - This plugin sends your local media files (images, videos, audio) and lightweight deduplication metadata (`.index/<sha256>.json`) over HTTPS directly to **your own Tencent Cloud COS bucket** (`https://<bucket>.cos.<region>.myqcloud.com`). No third-party relay server or telemetry service is used.
 - Public-read URLs are inserted into your notes as configured. Anyone with the exact URL can access the file.
-- Your COS `SecretId` and `SecretKey` are stored strictly in device-local storage (Obsidian `SecretStorage` / vault-scoped `localStorage`) and are **never** written to `data.json`, notes, or console logs. Because credentials stay local to each device, enter them once per device (e.g. Mac and Android).
+- Your COS `SecretId` and `SecretKey` are stored strictly in device-local storage via Obsidian's built-in `SecretStorage` (requires Obsidian 1.11.4+) and are **never** written to `data.json`, notes, or console logs. Because credentials stay local to each device, enter them once per device (e.g. Mac and Android).
 
 ---
 
